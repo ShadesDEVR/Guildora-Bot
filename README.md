@@ -8,7 +8,7 @@ Invite it with this link (Manage Webhooks, Ban, Kick, Timeout, Manage Messages, 
 
 https://discord.com/oauth2/authorize?client_id=1585405480430338101&permissions=1100048591894&scope=bot%20applications.commands
 
-In the Discord developer portal, open the bot and turn on the **Server Members Intent**. Commands will not moderate correctly without it.
+In the Discord developer portal, open the bot and turn on the **Server Members Intent** only if you later add member-list features. The commands work without it.
 
 ## What it does
 
