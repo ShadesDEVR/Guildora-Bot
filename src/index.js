@@ -19,6 +19,9 @@ import {
   listSessions
 } from "./sessions.js";
 import { canModerate, addWarning, warningsFor, logMod } from "./moderation.js";
+import { HELP, helpEmbed } from "./help.js";
+import { issueLink, takeLink } from "./links.js";
+import { extraCommands, handleExtra, bootExtras, blockReason } from "./extra.js";
 
 try {
   const envFile = new URL("../.env", import.meta.url);
@@ -38,19 +41,6 @@ const clientId = process.env.CLIENT_ID || "";
 const guildId = process.env.GUILD_ID || "";
 
 const commands = [
-  new SlashCommandBuilder()
-    .setName("session")
-    .setDescription("Host a live Guildora session webhook")
-    .addSubcommand((sub) => sub.setName("start").setDescription("Create a webhook named after you and post the session")
-      .addStringOption((o) => o.setName("title").setDescription("What the session is").setRequired(true))
-      .addStringOption((o) => o.setName("stage").setDescription("Starting stage"))
-      .addChannelOption((o) => o.setName("channel").setDescription("Channel for the webhook").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)))
-    .addSubcommand((sub) => sub.setName("update").setDescription("Edit the live session post")
-      .addStringOption((o) => o.setName("stage").setDescription("New stage"))
-      .addStringOption((o) => o.setName("note").setDescription("Note on the card"))
-      .addStringOption((o) => o.setName("roster").setDescription("Comma separated names")))
-    .addSubcommand((sub) => sub.setName("end").setDescription("Say the session concluded, then delete the post"))
-    .addSubcommand((sub) => sub.setName("list").setDescription("Show live sessions in this server")),
   new SlashCommandBuilder()
     .setName("system")
     .setDescription("Alert the server when Guildora systems change")
@@ -95,8 +85,19 @@ const commands = [
   new SlashCommandBuilder().setName("slowmode").setDescription("Set slowmode seconds")
     .setDefaultMemberPermissions(PermissionFlagsBits.ManageChannels)
     .addIntegerOption((o) => o.setName("seconds").setDescription("0 to turn off").setRequired(true).setMinValue(0).setMaxValue(21600)),
-  new SlashCommandBuilder().setName("guildora").setDescription("What this bot can do")
-].map((cmd) => cmd.toJSON());
+  new SlashCommandBuilder().setName("help").setDescription("Show every Guildora command, or one command")
+    .addStringOption((o) => o.setName("command").setDescription("Command name, like ban or poll")),
+  new SlashCommandBuilder().setName("connect").setDescription("Get a code and paste it on the Guildora dashboard")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+  new SlashCommandBuilder().setName("disconnect").setDescription("How to unlink this Discord from Guildora")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
+  new SlashCommandBuilder().setName("ping").setDescription("Check that Guildora is online"),
+  new SlashCommandBuilder().setName("announce").setDescription("Post an announcement")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageMessages)
+    .addStringOption((o) => o.setName("text").setDescription("What to post").setRequired(true))
+    .addChannelOption((o) => o.setName("channel").setDescription("Channel").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)),
+  new SlashCommandBuilder().setName("guildora").setDescription("Show every command")
+].map((cmd) => cmd.toJSON()).concat(extraCommands());
 
 const client = new Client({
   intents: [
@@ -196,61 +197,74 @@ async function postAlert(guild, title, description, color) {
 }
 
 client.on("interactionCreate", async (interaction) => {
+  if (interaction.isButton()) {
+    try { await handleExtra(interaction, client); } catch (e) {
+      if (!interaction.replied && !interaction.deferred) await interaction.reply({ ephemeral: true, content: "That button failed." }).catch(() => {});
+    }
+    return;
+  }
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
   try {
-    if (interaction.commandName === "guildora") {
+    if (interaction.commandName === "help" || interaction.commandName === "guildora") {
       await interaction.reply({
         ephemeral: true,
-        content: [
-          "Guildora bot",
-          "/session start creates a webhook named after the host, like GSDobie's session, and keeps that post live.",
-          "/session update changes the stage, note, or roster on the same post.",
-          "/session end says SESSION CONCLUDED REMOVING IN 3, then deletes it.",
-          "/system posts when a system is offline or back.",
-          "Moderation: /ban /unban /kick /timeout /warn /warnings /purge /lock /unlock /slowmode."
-        ].join("\n")
+        embeds: [helpEmbed(interaction.options.getString("command"))]
       });
+      return;
+    }
+    if (interaction.commandName === "ping") {
+      await interaction.reply({ ephemeral: true, content: "Guildora is online." });
+      return;
+    }
+    if (interaction.commandName === "connect") {
+      const link = issueLink({
+        guildId: interaction.guild.id,
+        guildName: interaction.guild.name,
+        channelId: interaction.channelId,
+        userId: interaction.user.id,
+        userTag: interaction.user.tag
+      });
+      await interaction.reply({
+        ephemeral: true,
+        embeds: [{
+          title: "Connect this server",
+          description: "Open the Guildora bot dashboard and paste this code into **Connect Discord**.\n\n**" + link.code + "**\n\nIt expires in 10 minutes. Sessions you host on the dashboard post here after the server is linked. Run /help for commands.",
+          color: 0xfbbf24,
+          footer: { text: interaction.guild.name }
+        }]
+      });
+      return;
+    }
+    if (interaction.commandName === "disconnect") {
+      await interaction.reply({
+        ephemeral: true,
+        content: "On the Guildora dashboard, open Connect Discord and press Unlink. Then run /connect if you want a new code."
+      });
+      return;
+    }
+    if (interaction.commandName === "announce") {
+      const text = interaction.options.getString("text", true).slice(0, 1800);
+      const channel = interaction.options.getChannel("channel") || interaction.channel;
+      await channel.send({
+        embeds: [{
+          title: "Announcement",
+          description: text,
+          color: 0xfbbf24,
+          footer: { text: "Posted by " + hostOf(interaction) }
+        }]
+      });
+      await interaction.reply({ ephemeral: true, content: "Posted in <#" + channel.id + ">." });
       return;
     }
 
     if (interaction.commandName === "session") {
-      const sub = interaction.options.getSubcommand();
-      const key = interaction.guild.id + ":" + hostOf(interaction).toLowerCase();
-      if (sub === "list") {
-        const rows = listSessions().filter((s) => s.id.startsWith(interaction.guild.id + ":") && s.status !== "ended");
-        await interaction.reply({
-          ephemeral: true,
-          content: rows.length ? rows.map((s) => sessionName(s.host) + " · " + s.title + " · " + s.stage).join("\n") : "No live sessions."
-        });
-        return;
-      }
-      if (sub === "start") {
-        await interaction.deferReply({ ephemeral: true });
-        const channel = await sessionChannel(interaction);
-        const session = await startSession(interaction.guild, channel, hostOf(interaction), {
-          title: interaction.options.getString("title"),
-          stage: interaction.options.getString("stage") || "Starting"
-        });
-        await interaction.editReply("Posted **" + sessionName(session.host) + "** in <#" + channel.id + ">.");
-        return;
-      }
-      const current = recall(key);
-      if (!current) {
-        await interaction.reply({ ephemeral: true, content: "You do not have a live session. Use /session start." });
-        return;
-      }
-      if (sub === "end") {
-        await interaction.reply({ ephemeral: true, content: "Session concluded. The Discord post deletes in 3 seconds." });
-        await endSession(current);
-        return;
-      }
-      const rosterRaw = interaction.options.getString("roster");
-      await editSession(current, {
-        stage: interaction.options.getString("stage") || current.stage,
-        note: interaction.options.getString("note") || current.note,
-        roster: rosterRaw ? rosterRaw.split(",").map((n) => n.trim()).filter(Boolean) : current.roster
-      });
-      await interaction.reply({ ephemeral: true, content: "Updated " + sessionName(current.host) + "." });
+      await interaction.reply({ ephemeral: true, content: "Sessions are not a command. Host one on the Guildora dashboard. If this server is linked, the session posts here." });
+      return;
+    }
+    if (await handleExtra(interaction, client)) return;
+    const blocked = blockReason(interaction.guild.id, interaction.commandName);
+    if (blocked) {
+      await interaction.reply({ ephemeral: true, content: blocked });
       return;
     }
 
@@ -380,7 +394,36 @@ function listenHttp() {
     }
     try {
       const body = await readBody(req);
-      const guild = await client.guilds.fetch(body.guildId || guildId);
+      if (req.url === "/guildora/link") {
+      const row = takeLink(body.code);
+      if (!row) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end('{"ok":false,"error":"That code expired or does not match. Run /connect again."}');
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        ok: true,
+        guildId: row.guildId,
+        guildName: row.guildName,
+        channelId: row.channelId,
+        userTag: row.userTag
+      }));
+      return;
+    }
+    if (req.url === "/guildora/webhook") {
+      const channel = await client.channels.fetch(body.channelId);
+      if (!channel || !channel.isTextBased()) throw new Error("Set a session channel on the bot dashboard.");
+      const hook = await ensureWebhook(channel, String(body.name || "Guildora session").slice(0, 80));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        ok: true,
+        url: "https://discord.com/api/webhooks/" + hook.id + "/" + hook.token,
+        name: hook.name
+      }));
+      return;
+    }
+    const guild = await client.guilds.fetch(body.guildId || guildId);
       if (req.url === "/guildora/alert") {
         const down = body.status === "offline";
         await postAlert(guild, down ? "System offline" : "System online", (body.name || "Guildora") + (down ? " is offline." : " is back online."), down ? 0xef4444 : 0x22c55e);
@@ -418,6 +461,7 @@ if (!token || !clientId) {
 
 client.once("ready", () => {
   console.log("Guildora bot online as " + client.user.tag);
+  bootExtras(client);
   listenHttp();
 });
 
