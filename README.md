@@ -2,6 +2,14 @@
 
 Discord bot for Guildora. It creates a webhook for each host, keeps that session post updated, alerts when a system is offline, and moderates the server.
 
+Application id: `1585405480430338101`
+
+Invite it with this link (Manage Webhooks, Ban, Kick, Timeout, Manage Messages, Manage Channels, Send Messages):
+
+https://discord.com/oauth2/authorize?client_id=1585405480430338101&permissions=1100048591894&scope=bot%20applications.commands
+
+In the Discord developer portal, open the bot and turn on the **Server Members Intent**. Commands will not moderate correctly without it.
+
 ## What it does
 
 - `/session start` creates a webhook named after the host. GSDobie hosting becomes **GSDobie's session**. The post stays in that channel.
@@ -20,10 +28,10 @@ Send `Authorization: Bearer <BOT_HTTP_SECRET>`.
 
 ## Run it
 
-1. Create an application at https://discord.com/developers/applications and add a bot.
-2. Invite it with Manage Webhooks, Ban Members, Kick Members, Moderate Members, Manage Messages, Manage Channels, and Send Messages. Put its role above members it should punish.
-3. Turn on the Server Members intent.
-4. Copy `.env.example` to `.env` and fill it in.
+1. Copy `.env.example` to `.env`.
+2. Paste the bot token into `DISCORD_TOKEN`. Do not commit `.env`.
+3. Set `CLIENT_ID=1585405480430338101`.
+4. Optional: set `GUILD_ID` so slash commands show up on that server immediately.
 5. `npm install` then `npm start`.
 
-`GUILD_ID` registers the commands on one server immediately. Leave it blank to register them globally.
+`GUILD_ID` registers the commands on one server immediately. Leave it blank to register them globally, which can take up to an hour to appear.

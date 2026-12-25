@@ -1,4 +1,5 @@
 import http from "node:http";
+import fs from "node:fs";
 import {
   Client,
   GatewayIntentBits,
@@ -18,6 +19,19 @@ import {
   listSessions
 } from "./sessions.js";
 import { canModerate, addWarning, warningsFor, logMod } from "./moderation.js";
+
+try {
+  const envFile = new URL("../.env", import.meta.url);
+  const text = fs.readFileSync(envFile, "utf8");
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) continue;
+    const idx = trimmed.indexOf("=");
+    const key = trimmed.slice(0, idx).trim();
+    const value = trimmed.slice(idx + 1).trim();
+    if (key && process.env[key] == null) process.env[key] = value;
+  }
+} catch (e) {}
 
 const token = process.env.DISCORD_TOKEN || "";
 const clientId = process.env.CLIENT_ID || "";
