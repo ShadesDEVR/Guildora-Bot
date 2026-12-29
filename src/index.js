@@ -7,7 +7,10 @@ import {
   Routes,
   SlashCommandBuilder,
   PermissionFlagsBits,
-  ChannelType
+  ChannelType,
+  AutoModerationRuleEventType,
+  AutoModerationRuleTriggerType,
+  AutoModerationActionType
 } from "discord.js";
 import {
   sessionName,
@@ -179,21 +182,65 @@ async function endSession(session) {
   }, 3000);
 }
 
-async function postAlert(guild, title, description, color) {
-  const id = process.env.ALERT_CHANNEL_ID;
-  const channel = id ? await guild.channels.fetch(id).catch(() => null) : null;
-  const target = channel && channel.isTextBased() ? channel : null;
-  if (!target) return false;
-  await target.send({
+function readGuildConfig(id) {
+  try {
+    const all = JSON.parse(fs.readFileSync("/tmp/guildora-bot-guilds.json", "utf8"));
+    return (all && all[id]) || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+async function postAlert(guild, title, description, color, channelId) {
+  const cfg = readGuildConfig(guild.id);
+  const id = channelId || cfg.alertChannel || cfg.logChannel || process.env.ALERT_CHANNEL_ID;
+  if (!id) return false;
+  const channel = await guild.channels.fetch(id).catch(() => null);
+  if (!channel || !channel.isTextBased()) return false;
+  await channel.send({
     embeds: [{
       title,
-      description: description.slice(0, 4000),
+      description: String(description || "").slice(0, 4000),
       color,
       footer: { text: "Guildora" },
       timestamp: new Date().toISOString()
     }]
   });
   return true;
+}
+
+async function applyAutomod(guild, automod) {
+  const wanted = automod || {};
+  const rules = await guild.autoModerationRules.fetch();
+  async function sync(key, name, triggerType, metadata) {
+    const existing = rules.find((rule) => rule.name === name);
+    try {
+      if (!wanted[key]) {
+        if (existing) await existing.delete();
+        return key + ":off";
+      }
+      const payload = {
+        name,
+        enabled: true,
+        eventType: AutoModerationRuleEventType.MessageSend,
+        triggerType,
+        triggerMetadata: metadata,
+        actions: [{ type: AutoModerationActionType.BlockMessage }]
+      };
+      if (existing) await existing.edit(payload);
+      else await guild.autoModerationRules.create(payload);
+      return key + ":on";
+    } catch (error) {
+      return key + ":" + (error && error.message ? error.message : "failed");
+    }
+  }
+  return [
+    await sync("invites", "Guildora · invites", AutoModerationRuleTriggerType.Keyword, {
+      regexPatterns: ["(?:https?://)?(?:www\\.)?(?:discord\\.gg|discord(?:app)?\\.com/invite)/[a-z0-9-]+"]
+    }),
+    await sync("mentions", "Guildora · mentions", AutoModerationRuleTriggerType.MentionSpam, { mentionTotalLimit: 5 }),
+    await sync("spam", "Guildora · spam", AutoModerationRuleTriggerType.Spam, {})
+  ].join(", ");
 }
 
 client.on("interactionCreate", async (interaction) => {
@@ -220,6 +267,7 @@ client.on("interactionCreate", async (interaction) => {
       const link = issueLink({
         guildId: interaction.guild.id,
         guildName: interaction.guild.name,
+        guildIcon: interaction.guild.iconURL({ extension: "png", size: 128 }) || "",
         channelId: interaction.channelId,
         userId: interaction.user.id,
         userTag: interaction.user.tag
@@ -228,7 +276,7 @@ client.on("interactionCreate", async (interaction) => {
         ephemeral: true,
         embeds: [{
           title: "Connect this server",
-          description: "Open the Guildora bot dashboard and paste this code into **Connect Discord**.\n\n**" + link.code + "**\n\nIt expires in 10 minutes. Sessions you host on the dashboard post here after the server is linked. Run /help for commands.",
+          description: "Open Organizations, press Create bot server under Create organization, and paste this code.\n\n**" + link.code + "**\n\nIt expires in 10 minutes. You can link it to an organization now or later, then press Modify to set channels, modules, and filters.",
           color: 0xfbbf24,
           footer: { text: interaction.guild.name }
         }]
@@ -238,7 +286,7 @@ client.on("interactionCreate", async (interaction) => {
     if (interaction.commandName === "disconnect") {
       await interaction.reply({
         ephemeral: true,
-        content: "On the Guildora dashboard, open Connect Discord and press Unlink. Then run /connect if you want a new code."
+        content: "On Organizations, open this bot server and press the connect symbol, then uncheck every organization and save. Run /connect when you want a new code."
       });
       return;
     }
@@ -406,14 +454,26 @@ function listenHttp() {
         ok: true,
         guildId: row.guildId,
         guildName: row.guildName,
+        guildIcon: row.guildIcon || "",
         channelId: row.channelId,
         userTag: row.userTag
       }));
       return;
     }
+    if (req.url === "/guildora/config") {
+      const id = String(body.guildId || "").replace(/\D/g, "");
+      if (!id) throw new Error("Missing server.");
+      let all = {};
+      try { all = JSON.parse(fs.readFileSync("/tmp/guildora-bot-guilds.json", "utf8")); } catch (e) { all = {}; }
+      all[id] = Object.assign({}, all[id] || {}, body, { guildId: id });
+      fs.writeFileSync("/tmp/guildora-bot-guilds.json", JSON.stringify(all));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end('{"ok":true}');
+      return;
+    }
     if (req.url === "/guildora/webhook") {
       const channel = await client.channels.fetch(body.channelId);
-      if (!channel || !channel.isTextBased()) throw new Error("Set a session channel on the bot dashboard.");
+      if (!channel || !channel.isTextBased()) throw new Error("Set a session channel on the bot server.");
       const hook = await ensureWebhook(channel, String(body.name || "Guildora session").slice(0, 80));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({
@@ -421,6 +481,45 @@ function listenHttp() {
         url: "https://discord.com/api/webhooks/" + hook.id + "/" + hook.token,
         name: hook.name
       }));
+      return;
+    }
+    if (req.url === "/guildora/channels") {
+      const guild = await client.guilds.fetch(body.guildId);
+      const channels = await guild.channels.fetch();
+      const list = [];
+      channels.forEach((channel) => {
+        if (!channel || channel.isThread?.() || !channel.isTextBased()) return;
+        list.push({ id: channel.id, name: channel.name || "channel" });
+      });
+      list.sort((a, b) => a.name.localeCompare(b.name));
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        ok: true,
+        name: guild.name,
+        icon: guild.iconURL({ extension: "png", size: 128 }) || "",
+        channels: list
+      }));
+      return;
+    }
+    if (req.url === "/guildora/apply") {
+      const guild = await client.guilds.fetch(body.guildId);
+      const note = await applyAutomod(guild, body.automod || {});
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, note }));
+      return;
+    }
+    if (req.url === "/guildora/alert") {
+      const guild = await client.guilds.fetch(body.guildId);
+      const down = body.status === "offline";
+      const ok = await postAlert(
+        guild,
+        down ? "System offline" : "System online",
+        (body.name || "Guildora") + (down ? " is offline." : " is back online.") + (body.reason ? " " + body.reason : ""),
+        down ? 0xef4444 : 0x22c55e,
+        body.channelId
+      );
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: !!ok, error: ok ? "" : "Pick an alert channel in Modify." }));
       return;
     }
     const guild = await client.guilds.fetch(body.guildId || guildId);

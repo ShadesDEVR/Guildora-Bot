@@ -1,7 +1,7 @@
 export const HELP = [
   { name: "help", use: "/help", about: "Lists every command. Type a command name to see just that one." },
-  { name: "connect", use: "/connect", about: "Gives you a code. Paste it on the Guildora bot dashboard to link this server." },
-  { name: "disconnect", use: "/disconnect", about: "How to unlink this server from the bot dashboard." },
+  { name: "connect", use: "/connect", about: "Gives you a code. On Organizations, press Create bot server and paste it." },
+  { name: "disconnect", use: "/disconnect", about: "How to unlink this server from an organization." },
   { name: "ping", use: "/ping", about: "Checks that the bot is online." },
   { name: "invite", use: "/invite", about: "Shows the link to add Guildora to a server." },
   { name: "modules", use: "/modules", about: "Shows which modules are on. Change them on the bot dashboard." },

@@ -35,6 +35,7 @@ export function issueLink(entry) {
     code,
     guildId: entry.guildId,
     guildName: entry.guildName,
+    guildIcon: entry.guildIcon || "",
     channelId: entry.channelId,
     userId: entry.userId,
     userTag: entry.userTag,
