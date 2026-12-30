@@ -1,0 +1,16 @@
+[Unit]
+Description=Guildora Discord bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/guildora-bot
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=5
+User=guildora
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target
