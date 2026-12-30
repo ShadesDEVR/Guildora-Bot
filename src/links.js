@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 
 const file = "/tmp/guildora-link-codes.json";
@@ -22,7 +23,41 @@ function freshCode() {
   return code;
 }
 
+function signingKey() {
+  const raw = process.env.LINK_PRIVATE_KEY || "";
+  if (!raw) return null;
+  try {
+    return crypto.createPrivateKey({ key: Buffer.from(raw, "base64"), format: "der", type: "pkcs8" });
+  } catch (e) {
+    return null;
+  }
+}
+
 export function issueLink(entry) {
+  const expires = Date.now() + 10 * 60 * 1000;
+  const key = signingKey();
+  if (key) {
+    const payload = {
+      g: String(entry.guildId || ""),
+      n: String(entry.guildName || "").slice(0, 80),
+      i: String(entry.guildIcon || "").slice(0, 180),
+      c: String(entry.channelId || ""),
+      u: String(entry.userTag || "").slice(0, 40),
+      e: expires,
+      w: String(entry.webhookUrl || ""),
+      h: (Array.isArray(entry.channels) ? entry.channels : []).slice(0, 40).map(function (channel) {
+        return { id: String(channel.id || ""), name: String(channel.name || "").slice(0, 80) };
+      }).filter(function (channel) { return channel.id && channel.name; })
+    };
+    const data = Buffer.from(JSON.stringify(payload));
+    const sig = crypto.sign(null, data, key);
+    return {
+      code: data.toString("base64url") + "." + sig.toString("base64url"),
+      guildId: payload.g,
+      guildName: payload.n,
+      expires
+    };
+  }
   const links = read();
   const now = Date.now();
   Object.keys(links).forEach((code) => {
@@ -39,7 +74,7 @@ export function issueLink(entry) {
     channelId: entry.channelId,
     userId: entry.userId,
     userTag: entry.userTag,
-    expires: now + 10 * 60 * 1000,
+    expires,
     used: false
   };
   write(links);

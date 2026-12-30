@@ -264,19 +264,36 @@ client.on("interactionCreate", async (interaction) => {
       return;
     }
     if (interaction.commandName === "connect") {
+      let channels = [];
+      try {
+        const all = await interaction.guild.channels.fetch();
+        channels = [...all.values()]
+          .filter((channel) => channel && (channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement))
+          .slice(0, 25)
+          .map((channel) => ({ id: channel.id, name: channel.name }));
+      } catch (e) {}
+      let webhookUrl = "";
+      try {
+        if (interaction.channel && interaction.channel.createWebhook) {
+          const hook = await interaction.channel.createWebhook({ name: "Guildora", reason: "Guildora session posts" });
+          if (hook && hook.url) webhookUrl = hook.url;
+        }
+      } catch (e) {}
       const link = issueLink({
         guildId: interaction.guild.id,
         guildName: interaction.guild.name,
         guildIcon: interaction.guild.iconURL({ extension: "png", size: 128 }) || "",
         channelId: interaction.channelId,
         userId: interaction.user.id,
-        userTag: interaction.user.tag
+        userTag: interaction.user.tag,
+        webhookUrl,
+        channels
       });
       await interaction.reply({
         ephemeral: true,
         embeds: [{
           title: "Connect this server",
-          description: "Open Organizations, press Create bot server under Create organization, and paste this code.\n\n**" + link.code + "**\n\nIt expires in 10 minutes. You can link it to an organization now or later, then press Modify to set channels, modules, and filters.",
+          description: "On Guildora, open Organizations and press **Create bot server**. Paste this whole code. It expires in 10 minutes.\n\n```\n" + link.code + "\n```",
           color: 0xfbbf24,
           footer: { text: interaction.guild.name }
         }]
