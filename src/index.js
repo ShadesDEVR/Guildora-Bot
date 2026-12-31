@@ -8,6 +8,7 @@ import {
   SlashCommandBuilder,
   PermissionFlagsBits,
   ChannelType,
+  Partials,
   AutoModerationRuleEventType,
   AutoModerationRuleTriggerType,
   AutoModerationActionType
@@ -25,6 +26,8 @@ import { canModerate, addWarning, warningsFor, logMod } from "./moderation.js";
 import { HELP, helpEmbed } from "./help.js";
 import { issueLink, takeLink } from "./links.js";
 import { extraCommands, handleExtra, bootExtras, blockReason } from "./extra.js";
+import { musicCommands, handleMusic } from "./music.js";
+import { communityCommands, handleCommunity, bootCommunity, addXp } from "./community.js";
 
 try {
   const envFile = new URL("../.env", import.meta.url);
@@ -100,14 +103,17 @@ const commands = [
     .addStringOption((o) => o.setName("text").setDescription("What to post").setRequired(true))
     .addChannelOption((o) => o.setName("channel").setDescription("Channel").addChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)),
   new SlashCommandBuilder().setName("guildora").setDescription("Show every command")
-].map((cmd) => cmd.toJSON()).concat(extraCommands());
+].map((cmd) => cmd.toJSON()).concat(extraCommands(), musicCommands(), communityCommands());
 
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildModeration
-  ]
+    GatewayIntentBits.GuildModeration,
+    GatewayIntentBits.GuildVoiceStates,
+    GatewayIntentBits.GuildMessageReactions
+  ],
+  partials: [Partials.Message, Partials.Reaction, Partials.Channel]
 });
 
 function hostOf(interaction) {
@@ -245,13 +251,19 @@ async function applyAutomod(guild, automod) {
 
 client.on("interactionCreate", async (interaction) => {
   if (interaction.isButton()) {
-    try { await handleExtra(interaction, client); } catch (e) {
+    try {
+      if (await handleCommunity(interaction)) return;
+      await handleExtra(interaction, client);
+    } catch (e) {
       if (!interaction.replied && !interaction.deferred) await interaction.reply({ ephemeral: true, content: "That button failed." }).catch(() => {});
     }
     return;
   }
   if (!interaction.isChatInputCommand() || !interaction.guild) return;
   try {
+    addXp(interaction);
+    if (await handleMusic(interaction)) return;
+    if (await handleCommunity(interaction)) return;
     if (interaction.commandName === "help" || interaction.commandName === "guildora") {
       await interaction.reply({
         ephemeral: true,
@@ -566,8 +578,8 @@ function listenHttp() {
 
 async function register() {
   const rest = new REST({ version: "10" }).setToken(token);
+  await rest.put(Routes.applicationCommands(clientId), { body: commands });
   if (guildId) await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body: commands });
-  else await rest.put(Routes.applicationCommands(clientId), { body: commands });
 }
 
 if (!token || !clientId) {
@@ -578,6 +590,7 @@ if (!token || !clientId) {
 client.once("ready", () => {
   console.log("Guildora bot online as " + client.user.tag);
   bootExtras(client);
+  bootCommunity(client);
   listenHttp();
 });
 
