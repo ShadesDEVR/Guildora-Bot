@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { SlashCommandBuilder, PermissionFlagsBits, ChannelType } from "discord.js";
-import { warningsFor, logMod } from "./moderation.js";
+import { warningsFor, logMod, dmModeration } from "./moderation.js";
 
 const file = "/tmp/guildora-bot-guilds.json";
 const remindFile = "/tmp/guildora-reminders.json";
@@ -331,10 +331,11 @@ export async function handleExtra(interaction, client) {
   if (name === "softban") {
     const user = interaction.options.getUser("user", true);
     const reason = interaction.options.getString("reason") || "Softbanned by Guildora";
+    const sent = await dmModeration(user, interaction.guild, "ban", reason);
     await interaction.guild.members.ban(user, { deleteMessageSeconds: 7 * 86400, reason });
     await interaction.guild.bans.remove(user.id, reason);
     await logMod(interaction.guild, interaction.user.tag + " softbanned " + user.tag + ". " + reason);
-    await interaction.reply({ ephemeral: true, content: "Softbanned " + user.tag + "." });
+    await interaction.reply({ ephemeral: true, content: "Softbanned " + user.tag + "." + (sent ? " A direct message was sent with the reason." : " Their direct messages are closed, so the notice could not be delivered.") });
     return true;
   }
   if (name === "clearwarns") {

@@ -22,7 +22,7 @@ import {
   forget,
   listSessions
 } from "./sessions.js";
-import { canModerate, addWarning, warningsFor, logMod } from "./moderation.js";
+import { canModerate, addWarning, warningsFor, logMod, dmModeration } from "./moderation.js";
 import { HELP, helpEmbed } from "./help.js";
 import { issueLink, takeLink } from "./links.js";
 import { extraCommands, handleExtra, bootExtras, blockReason } from "./extra.js";
@@ -373,9 +373,10 @@ client.on("interactionCreate", async (interaction) => {
       const user = interaction.options.getUser("user", true);
       const reason = interaction.options.getString("reason") || "Banned by Guildora";
       const days = interaction.options.getInteger("delete_days") || 0;
+      const sent = await dmModeration(user, interaction.guild, "ban", reason);
       await interaction.guild.members.ban(user, { deleteMessageSeconds: Math.min(7, days) * 86400, reason });
       await logMod(interaction.guild, interaction.user.tag + " banned " + user.tag + ". " + reason);
-      await interaction.reply({ ephemeral: true, content: "Banned " + user.tag + "." });
+      await interaction.reply({ ephemeral: true, content: "Banned " + user.tag + "." + (sent ? " A direct message was sent with the reason." : " Their direct messages are closed, so the notice could not be delivered.") });
       return;
     }
     if (interaction.commandName === "unban") {
@@ -390,9 +391,10 @@ client.on("interactionCreate", async (interaction) => {
       const member = interaction.options.getMember("user");
       const reason = interaction.options.getString("reason") || "Kicked by Guildora";
       if (!member) { await interaction.reply({ ephemeral: true, content: "That member is not in the server." }); return; }
+      const sent = await dmModeration(member.user, interaction.guild, "kick", reason);
       await member.kick(reason);
       await logMod(interaction.guild, interaction.user.tag + " kicked " + member.user.tag + ". " + reason);
-      await interaction.reply({ ephemeral: true, content: "Kicked " + member.user.tag + "." });
+      await interaction.reply({ ephemeral: true, content: "Kicked " + member.user.tag + "." + (sent ? " A direct message was sent with the reason." : " Their direct messages are closed, so the notice could not be delivered.") });
       return;
     }
     if (interaction.commandName === "timeout") {
