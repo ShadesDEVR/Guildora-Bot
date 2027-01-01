@@ -21,16 +21,21 @@ export function loadGuilds() {
   return read(file, {});
 }
 
+function paidPlan(plan) {
+  const p = String(plan || "");
+  return p === "Premium" || p === "Guild+" || p === "Plus" || p === "Ultimate" || p === "Guild Plus" || p === "Guild Ultimate";
+}
+
 export function isPro(guildId) {
-  const row = loadGuilds()[guildId];
-  return !!(row && row.pro);
+  const row = loadGuilds()[guildId] || {};
+  return row.premium === true || paidPlan(row.plan);
 }
 
 export function blockReason(guildId, command) {
   const row = loadGuilds()[guildId] || {};
   const modules = row.modules || {};
   const proCommands = PRO;
-  if (proCommands.has(command) && !row.pro) return "That command is a Pro feature. Open the Guildora bot dashboard and use a Pro plan.";
+  if (proCommands.has(command) && !isPro(guildId)) return "That command needs Premium. Premium, Guild Plus, or Guild Ultimate unlocks it. Open the bot dashboard and press Save.";
   const mod = ["ban", "unban", "softban", "kick", "timeout", "warn", "warnings", "clearwarns", "purge", "lock", "unlock", "slowmode", "nick", "role", "log"];
   if (mod.includes(command) && modules.moderation === false) return "Moderation is off for this server. Turn it on in the bot dashboard.";
   if (["poll", "remind", "calc", "choose", "coin", "dice", "8ball"].includes(command) && modules.fun === false) return "Fun commands are off for this server.";
